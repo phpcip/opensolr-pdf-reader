@@ -27,8 +27,10 @@ class Glyph(val text: String, val after: String, val box: RectF, val word: Int)
 class PdfDoc private constructor(
     private val doc: PdfDocument,
     private val fd: ParcelFileDescriptor,
-    /** height / width of every page */
+    /** height / width of every page; the first [MEASURED_AT_OPEN] are read at open, the rest start as the first page's and come in with [measure] */
     val ratios: FloatArray,
+    /** Pages whose size is read so far; the others hold an estimate. */
+    var measured: Int,
 ) : Closeable {
 
     val pageCount: Int get() = ratios.size
@@ -53,24 +55,42 @@ class PdfDoc private constructor(
                 throw e
             }
             val n = doc.getPageCount()
-            val ratios = FloatArray(n) { i ->
-                doc.openPage(i).use { p ->
-                    val w = p.getPageWidthPoint().coerceAtLeast(1)
-                    p.getPageHeightPoint().coerceAtLeast(1).toFloat() / w
-                }
-            }
-            PdfDoc(doc, fd, ratios)
+            // a long document opens at once: the first pages are measured now, the rest a chunk at a time after
+            val first = minOf(n, MEASURED_AT_OPEN)
+            val ratios = FloatArray(n)
+            for (i in 0 until first) ratios[i] = ratioOf(doc, i)
+            if (first > 0) for (i in first until n) ratios[i] = ratios[first - 1]
+            PdfDoc(doc, fd, ratios, first)
         }
+
+        private fun ratioOf(doc: PdfDocument, i: Int): Float = doc.openPage(i).use { p ->
+            val w = p.getPageWidthPoint().coerceAtLeast(1)
+            p.getPageHeightPoint().coerceAtLeast(1).toFloat() / w
+        }
+
+        /** Pages measured when the document opens; the rest are measured in chunks of this size, between renders. */
+        const val MEASURED_AT_OPEN = 64
+    }
+
+    /** Reads the size of the next chunk of pages; returns their ratios, starting at [measured], or null when all are known. */
+    suspend fun measure(): Pair<Int, FloatArray>? = withContext(thread) {
+        if (doc.isClosed || measured >= ratios.size) return@withContext null
+        val from = measured
+        val to = minOf(ratios.size, from + MEASURED_AT_OPEN)
+        val out = FloatArray(to - from) { ratioOf(doc, from + it) }
+        from to out
     }
 
     /**
      * Draws page [index] into [bitmap]: the whole page is [drawW] x [drawH] pixels and the bitmap shows the part of it
      * that starts at ([startX], [startY]) (zero or negative), so a zoomed page is drawn only where it is on screen.
      */
-    suspend fun render(index: Int, bitmap: Bitmap, startX: Int, startY: Int, drawW: Int, drawH: Int) = withContext(thread) {
-        if (doc.isClosed) return@withContext
+    suspend fun render(index: Int, bitmap: Bitmap, startX: Int, startY: Int, drawW: Int, drawH: Int, wanted: () -> Boolean = { true }): Boolean = withContext(thread) {
+        // a render queued behind others may no longer be wanted by the time its turn comes
+        if (doc.isClosed || !wanted()) return@withContext false
         bitmap.eraseColor(Color.WHITE)
         doc.openPage(index).use { it.renderPageBitmap(bitmap, startX, startY, drawW, drawH, true, false, Color.WHITE, Color.WHITE) }
+        true
     }
 
     /** The characters of page [index] from its own text layer; empty for a page that is a picture. */

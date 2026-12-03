@@ -60,7 +60,30 @@ class PdfView(context: Context) : View(context) {
             if (field === value) return
             field = value
             reset()
+            if (value != null) measureRest(value)
         }
+
+    /** The sizes of the pages not read at open come in a chunk at a time; the page on screen stays where it is. */
+    private fun measureRest(d: PdfDoc) {
+        scope.launch {
+            while (doc === d) {
+                val (from, chunk) = d.measure() ?: break
+                if (doc !== d) break
+                val anchor = pageAt(0f)
+                val within = if (anchor >= 0 && heights.isNotEmpty()) ((oy / scale) - tops[anchor]) / heights[anchor].coerceAtLeast(1f) else 0f
+                for (k in chunk.indices) {
+                    val i = from + k
+                    if (d.ratios[i] != chunk[k]) { d.ratios[i] = chunk[k]; base.remove(i) }
+                }
+                d.measured = from + chunk.size
+                relayout()
+                if (anchor >= 0 && anchor < tops.size) oy = (tops[anchor] + within * heights[anchor]) * scale
+                details.clear()
+                clamp()
+                invalidate()
+            }
+        }
+    }
 
     // layout, in document units: the width of the view at scale 1
     private var docW = 0f
@@ -82,7 +105,7 @@ class PdfView(context: Context) : View(context) {
     private class Detail(val docRect: RectF, val bitmap: Bitmap)
 
     private val details = HashMap<Int, Detail>()
-    private var detailGen = 0
+    @Volatile private var detailGen = 0
 
     private val glyphs = HashMap<Int, List<Glyph>>()
     private val loading = HashSet<Int>()
@@ -181,12 +204,22 @@ class PdfView(context: Context) : View(context) {
         return out
     }
 
+    /** The first page whose bottom (plus [slack]) reaches document y [y], by halving: a frame costs the same on page 1 and page 5000. */
+    private fun firstEndingAt(y: Float, slack: Float): Int {
+        var lo = 0
+        var hi = tops.size - 1
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (tops[mid] + heights[mid] + slack < y) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
     private fun visibleRange(): IntRange {
         if (tops.isEmpty()) return IntRange.EMPTY
         val top = (oy) / scale
         val bottom = (oy + height) / scale
-        var first = tops.indexOfLast { it <= top }.coerceAtLeast(0)
-        while (first < tops.size - 1 && tops[first] + heights[first] < top) first++
+        val first = firstEndingAt(top, 0f)
         var last = first
         while (last < tops.size - 1 && tops[last + 1] < bottom) last++
         return first..last
@@ -310,7 +343,8 @@ class PdfView(context: Context) : View(context) {
                 if (!near(i) || doc !== d) return@launch
                 val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 d.render(i, bmp, 0, 0, w, h)
-                if (doc === d && docW.toInt() == w) base.put(i, bmp)
+                // a page whose real size came in while it was drawn is drawn again at that size
+                if (doc === d && docW.toInt() == w && i < heights.size && heights[i].toInt() == h) base.put(i, bmp)
                 invalidate()
             } catch (_: Exception) {
             } finally {
@@ -346,8 +380,10 @@ class PdfView(context: Context) : View(context) {
             val drawH = r.height().toInt()
             scope.launch {
                 try {
+                    if (gen != detailGen) return@launch
                     val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-                    d.render(i, bmp, startX, startY, drawW, drawH)
+                    // the pages moved again while this waited its turn: it is not drawn at all
+                    if (!d.render(i, bmp, startX, startY, drawW, drawH) { gen == detailGen }) return@launch
                     if (gen == detailGen && doc === d) {
                         details[i] = Detail(docRect, bmp)
                         invalidate()
@@ -364,8 +400,7 @@ class PdfView(context: Context) : View(context) {
     private fun pageAt(y: Float): Int {
         if (tops.isEmpty()) return -1
         val docY = (y + oy) / scale
-        for (i in tops.indices) if (docY <= tops[i] + heights[i] + gap / 2f) return i
-        return tops.size - 1
+        return firstEndingAt(docY, gap / 2f)
     }
 
     private fun moveBy(dx: Float, dy: Float) {
