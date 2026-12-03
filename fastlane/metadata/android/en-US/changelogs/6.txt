@@ -1,0 +1,1 @@
+Long documents open faster: the first pages show at once while the rest are measured behind them. Scrolling and zooming do less work.
