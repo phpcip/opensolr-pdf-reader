@@ -1,0 +1,2 @@
+On wide screens a page stands in the middle at a width made for reading, instead of blown up from side to side.
+Every tap is felt on tablets too.
