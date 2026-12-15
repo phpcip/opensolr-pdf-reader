@@ -52,9 +52,14 @@ class MainActivity : ComponentActivity() {
 
     private val pick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { picked -> if (picked != null) open(picked) }
 
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // the system reads what is on screen for its own smart features: refused. It is nobody's business, and it takes
+        // more than half of the work of every frame of a scroll
+        androidx.compose.ui.contentcapture.ContentCaptureManager.isEnabled = false
+        if (android.os.Build.VERSION.SDK_INT >= 29) getSystemService(android.view.contentcapture.ContentCaptureManager::class.java)?.isContentCaptureEnabled = false
         setContent { App(this) }
         handle(intent)
         checkForUpdate(false)
