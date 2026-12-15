@@ -1,0 +1,1 @@
+With no files app or browser turned on, the app says so instead of closing.
