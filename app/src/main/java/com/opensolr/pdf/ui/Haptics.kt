@@ -14,11 +14,11 @@ object Haptics {
         } else {
             if (strong) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.CLOCK_TICK
         }
-        view.performHapticFeedback(constant)
+        Motor.feel(view, constant)
     }
 
     /** The light tap every button gives back. */
     fun tap(view: View) {
-        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        Motor.feel(view, HapticFeedbackConstants.VIRTUAL_KEY)
     }
 }
