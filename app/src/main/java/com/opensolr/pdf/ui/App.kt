@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -98,7 +99,9 @@ private fun Home(activity: MainActivity) {
     val top = max(WindowInsets.statusBars.asPaddingValues().calculateTopPadding(), 24.dp)
     val bottom = max(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(), 28.dp)
     Column(
-        Modifier.fillMaxSize().background(Paper).padding(start = 24.dp, end = 24.dp, top = top + 24.dp, bottom = bottom),
+        // on a tablet the column stands in the middle, never stretched from side to side
+        Modifier.fillMaxSize().background(Paper).wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 640.dp).fillMaxWidth()
+            .padding(start = 24.dp, end = 24.dp, top = top + 24.dp, bottom = bottom),
         verticalArrangement = Arrangement.Center,
     ) {
         Text(stringResource(R.string.app_name), fontFamily = Fonts.grotesk, fontWeight = FontWeight.Bold, fontSize = 28.sp, color = Ink)

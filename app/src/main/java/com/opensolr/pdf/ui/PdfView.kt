@@ -171,7 +171,7 @@ class PdfView(context: Context) : View(context) {
 
     private fun relayout() {
         val d = doc
-        docW = width.toFloat()
+        docW = min(width.toFloat(), pageLimit())
         if (d == null || docW <= 0f) {
             tops = FloatArray(0); heights = FloatArray(0); total = 0f
             return
@@ -189,10 +189,17 @@ class PdfView(context: Context) : View(context) {
         clamp()
     }
 
+    /**
+     * The widest a page stands at scale 1: the whole screen on a phone or a tablet held upright; on a wide screen a
+     * width to read at, its middle, instead of letters blown up from side to side.
+     */
+    private fun pageLimit(): Float = max(840f * density, height / 1.414f)
+
     private fun clamp() {
         val vw = width.toFloat()
         val vh = height.toFloat()
-        ox = ox.coerceIn(0f, max(0f, docW * scale - vw))
+        val contentW = docW * scale
+        ox = if (contentW <= vw) (contentW - vw) / 2f else ox.coerceIn(0f, contentW - vw)
         val contentH = total * scale
         oy = if (contentH <= vh) (contentH - vh) / 2f else oy.coerceIn(0f, contentH - vh)
     }
@@ -445,7 +452,9 @@ class PdfView(context: Context) : View(context) {
             val contentH = total * scale
             val minY = if (contentH <= vh) oy.toInt() else 0
             val maxY = if (contentH <= vh) oy.toInt() else (contentH - vh).toInt()
-            scroller.fling(ox.toInt(), oy.toInt(), -velocityX.toInt(), -velocityY.toInt(), 0, max(0f, docW * scale - width).toInt(), minY, maxY)
+            val narrow = docW * scale <= width
+            scroller.fling(ox.toInt(), oy.toInt(), -velocityX.toInt(), -velocityY.toInt(),
+                if (narrow) ox.toInt() else 0, if (narrow) ox.toInt() else (docW * scale - width).toInt(), minY, maxY)
             postInvalidateOnAnimation()
             return true
         }
