@@ -1,5 +1,6 @@
 package com.opensolr.pdf.update
 
+import com.opensolr.pdf.Outside
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -78,13 +79,13 @@ object SelfUpdate {
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + context.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Outside.web(context, "https://play.google.com/store/apps/details?id=" + context.packageName)
         }
     }
 
     /** The store build cannot install APKs itself: a sideloaded copy of it gets the GitHub release page. */
     fun openRelease(context: Context, pageUrl: String) {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pageUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Outside.web(context, pageUrl)
     }
 
     fun canInstall(context: Context): Boolean = !com.opensolr.pdf.BuildConfig.PLAY_BUILD && context.packageManager.canRequestPackageInstalls()
@@ -92,7 +93,7 @@ object SelfUpdate {
     fun openInstallPermission(context: Context) {
         val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + context.packageName))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        Outside.start(context, intent)
     }
 
     suspend fun downloadAndInstall(context: Context, url: String, onProgress: (Int) -> Unit): Outcome = withContext(Dispatchers.IO) {
@@ -201,7 +202,7 @@ object SelfUpdate {
             } else {
                 @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
             }
-            confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { context.startActivity(it) }
+            confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { Outside.start(context, it) }
         }
     }
 }

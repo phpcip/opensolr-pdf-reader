@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
     fun pickFile() {
         fromAnotherApp = false
         caller = null
-        pick.launch(arrayOf("application/pdf"))
+        Outside.pick(this, pick, arrayOf("application/pdf"))
     }
 
     private fun open(target: Uri) {

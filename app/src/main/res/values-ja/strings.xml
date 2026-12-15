@@ -21,4 +21,7 @@
     <string name="checking">確認中…</string>
     <string name="back">戻る</string>
     <string name="go">移動</string>
+    <string name="no_browser">有効なブラウザがありません。有効にするか、インストールしてください。</string>
+    <string name="no_files_app">有効なファイルアプリがありません。「設定」の「アプリ」で有効にしてください。</string>
+    <string name="no_app">この端末には開けるアプリがありません。</string>
 </resources>

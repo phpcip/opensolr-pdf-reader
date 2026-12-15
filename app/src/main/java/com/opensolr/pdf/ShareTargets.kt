@@ -60,8 +60,7 @@ object ShareTargets {
 
     /** Straight to one app, counted like a pick in the chooser. */
     fun sendTo(context: Context, uri: Uri, target: Target) {
-        if (target.component.packageName != DROPBOX) record(context, target.component)
-        context.startActivity(send(uri).setComponent(target.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        if (Outside.start(context, send(uri).setComponent(target.component)) && target.component.packageName != DROPBOX) record(context, target.component)
     }
 
     /** The system's share sheet; the app picked in it is counted for the row of shortcuts. */

@@ -21,4 +21,7 @@
     <string name="checking">Buscando…</string>
     <string name="back">Atrás</string>
     <string name="go">Ir</string>
+    <string name="no_browser">No hay ningún navegador activo: hay que activar o instalar uno.</string>
+    <string name="no_files_app">No hay app de archivos activa: hay que activarla en Ajustes &gt; Aplicaciones.</string>
+    <string name="no_app">Ninguna app de este dispositivo puede abrirlo.</string>
 </resources>
