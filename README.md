@@ -2,10 +2,10 @@
 
 A very simple PDF reader for Android. It opens a PDF and gets out of the way.
 
-- The pages fill the screen, one under the other. Nothing on the edges; a tap shows a small bar with the page number and Share, another tap hides it.
+- The pages fill the screen, one under the other; on a tablet on its side they stand in the middle, at a width made for reading. Nothing on the edges; a tap shows the way back to the app the PDF came from, the page number, Print and Share, another tap hides them.
 - Pinch or double tap to zoom, drag and fling to move. A zoomed page is drawn again at screen resolution.
-- Long press a word to select it, keep the finger down to select up to another word, then Copy. Whole page selects every word on the page. On a page that is a picture, its text is read on the phone, only then and only for that page (Tesseract, English and Romanian).
-- Share: Add to Dropbox first when the Dropbox app is on the phone, then the three apps you share PDFs to most, then the system share sheet.
+- Long press a word to select it, keep the finger down or drag the two handles to select more, across pages, then Copy. Whole page selects every word on the page. A page that is a picture has its text read on the phone when a selection starts on it or is dragged over it, and only that page (Tesseract, English and Romanian).
+- Share: Add to Dropbox first when the Dropbox app is on the phone, then the two apps you share PDFs to most, then the system share sheet. Print hands the PDF itself to the print screen of Android.
 - Set it as the default PDF viewer: open any PDF, pick Opensolr PDF Reader and tap Always.
 
 ## Network
