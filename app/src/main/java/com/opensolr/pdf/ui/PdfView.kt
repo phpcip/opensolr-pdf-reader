@@ -69,13 +69,15 @@ class PdfView(context: Context) : View(context) {
             while (doc === d) {
                 val (from, chunk) = d.measure() ?: break
                 if (doc !== d) break
+                d.measured = from + chunk.size
+                // pages of the size already assumed, as in most documents: nothing moves and nothing is drawn again
+                if (chunk.indices.all { d.ratios[from + it] == chunk[it] }) continue
                 val anchor = pageAt(0f)
                 val within = if (anchor >= 0 && heights.isNotEmpty()) ((oy / scale) - tops[anchor]) / heights[anchor].coerceAtLeast(1f) else 0f
                 for (k in chunk.indices) {
                     val i = from + k
                     if (d.ratios[i] != chunk[k]) { d.ratios[i] = chunk[k]; base.remove(i) }
                 }
-                d.measured = from + chunk.size
                 relayout()
                 if (anchor >= 0 && anchor < tops.size) oy = (tops[anchor] + within * heights[anchor]) * scale
                 details.clear()

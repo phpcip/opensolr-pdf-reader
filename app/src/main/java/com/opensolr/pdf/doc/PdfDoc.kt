@@ -7,6 +7,7 @@ import android.graphics.RectF
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import io.legere.pdfiumandroid.PdfDocument
+import io.legere.pdfiumandroid.PdfPage
 import io.legere.pdfiumandroid.PdfPasswordException
 import io.legere.pdfiumandroid.PdfiumCore
 import io.legere.pdfiumandroid.util.AlreadyClosedBehavior
@@ -63,20 +64,25 @@ class PdfDoc private constructor(
             PdfDoc(doc, fd, ratios, first)
         }
 
-        private fun ratioOf(doc: PdfDocument, i: Int): Float = doc.openPage(i).use { p ->
-            val w = p.getPageWidthPoint().coerceAtLeast(1)
-            p.getPageHeightPoint().coerceAtLeast(1).toFloat() / w
+        /** The size stands in the page's entry: opening the page would read its pictures too, and keep them until the document is closed. */
+        private fun ratioOf(doc: PdfDocument, i: Int): Float {
+            // no page is open behind this one, so it is never closed either: the library asks for the size by the page's number
+            val size = PdfPage(doc, i, 0L, HashMap()).getPageSize(72)
+            return size.height.coerceAtLeast(1).toFloat() / size.width.coerceAtLeast(1)
         }
 
-        /** Pages measured when the document opens; the rest are measured in chunks of this size, between renders. */
+        /** Pages measured when the document opens. */
         const val MEASURED_AT_OPEN = 64
+
+        /** The rest are measured in chunks of this size, between renders. */
+        const val MEASURED_AT_ONCE = 512
     }
 
     /** Reads the size of the next chunk of pages; returns their ratios, starting at [measured], or null when all are known. */
     suspend fun measure(): Pair<Int, FloatArray>? = withContext(thread) {
         if (doc.isClosed || measured >= ratios.size) return@withContext null
         val from = measured
-        val to = minOf(ratios.size, from + MEASURED_AT_OPEN)
+        val to = minOf(ratios.size, from + MEASURED_AT_ONCE)
         val out = FloatArray(to - from) { ratioOf(doc, from + it) }
         from to out
     }
