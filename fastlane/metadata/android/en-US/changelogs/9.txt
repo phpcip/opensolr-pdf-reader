@@ -1,0 +1,5 @@
+Documents open faster, and scrolling and zooming stay smooth in very long ones.
+
+Large and scanned documents take much less memory, and long receipts are recognized too.
+
+Sharing and printing the same document again no longer copy the whole file each time.
