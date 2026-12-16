@@ -112,6 +112,11 @@ class PdfView(context: Context) : View(context) {
     }
     private val pending = HashSet<Int>()
 
+    // the pages on screen at the last drawing and the number of the layout, read by the thread that draws the pictures
+    @Volatile private var firstSeen = 0
+    @Volatile private var lastSeen = -1
+    @Volatile private var layoutGen = 0
+
     private class Detail(val docRect: RectF, val bitmap: Bitmap)
 
     private val details = HashMap<Int, Detail>()
@@ -184,6 +189,7 @@ class PdfView(context: Context) : View(context) {
     }
 
     private fun relayout() {
+        layoutGen++
         val d = doc
         docW = min(width.toFloat(), pageLimit())
         if (d == null || docW <= 0f) {
@@ -253,6 +259,8 @@ class PdfView(context: Context) : View(context) {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bg)
         if (doc == null || tops.isEmpty()) return
         val range = visibleRange()
+        firstSeen = range.first
+        lastSeen = range.last
         for (i in range) {
             val r = pageScreen(i, rect)
             canvas.drawRect(r, white)
@@ -368,25 +376,22 @@ class PdfView(context: Context) : View(context) {
         if (bytes > base.maxSize()) base.resize(bytes.toInt())
     }
 
-    private fun near(i: Int): Boolean {
-        val r = visibleRange()
-        return !r.isEmpty() && i >= r.first - 2 && i <= r.last + 2
-    }
-
     private fun requestBase(i: Int) {
         val d = doc ?: return
-        if (i in pending || base.get(i) != null) return
+        if (d.isClosed || i in pending || base.get(i) != null) return
         val w = pictureWidth(i)
         val h = pictureHeight(i)
         if (w <= 0 || h <= 0) return
+        val gen = layoutGen
+        // a page scrolled past before its turn is not drawn at all, so the one the pages stop at does not wait for it
+        val wanted = { gen == layoutGen && i >= firstSeen - 1 && i <= lastSeen + 1 }
         pending += i
         scope.launch {
             try {
-                if (!near(i) || doc !== d) return@launch
-                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                d.render(i, bmp, 0, 0, w, h)
+                val bmp = d.render(i, w, h, 0, 0, w, h, wanted)
                 // a page whose real size came in while it was drawn is drawn again at that size
-                if (doc === d && i < heights.size && pictureWidth(i) == w && pictureHeight(i) == h) base.put(i, bmp)
+                if (bmp != null && doc === d && i < heights.size && pictureWidth(i) == w && pictureHeight(i) == h) base.put(i, bmp)
+                // also when it was not drawn: if it is back on screen by now, the next drawing asks for it again
                 invalidate()
             } catch (_: Exception) {
             } finally {
@@ -433,10 +438,8 @@ class PdfView(context: Context) : View(context) {
             val drawH = r.height().toInt()
             scope.launch {
                 try {
-                    if (gen != detailGen) return@launch
-                    val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
                     // the pages moved again while this waited its turn: it is not drawn at all
-                    if (!d.render(i, bmp, startX, startY, drawW, drawH) { gen == detailGen }) return@launch
+                    val bmp = d.render(i, bw, bh, startX, startY, drawW, drawH) { gen == detailGen } ?: return@launch
                     if (gen == detailGen && doc === d) {
                         details[i] = Detail(docRect, bmp)
                         invalidate()
@@ -617,9 +620,8 @@ class PdfView(context: Context) : View(context) {
                 list = try {
                     val w = (docW * 2f).coerceIn(1600f, 2480f).toInt()
                     val h = (w * d.ratios[page]).toInt().coerceAtMost(w * 4)
-                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                    d.render(page, bmp, 0, 0, w, h)
-                    Ocr.glyphs(context, bmp).also { bmp.recycle() }
+                    val bmp = d.render(page, w, h, 0, 0, w, h)
+                    if (bmp == null) emptyList() else Ocr.glyphs(context, bmp).also { bmp.recycle() }
                 } catch (_: Throwable) {
                     emptyList()
                 } finally {

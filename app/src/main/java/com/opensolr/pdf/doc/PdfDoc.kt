@@ -36,6 +36,9 @@ class PdfDoc private constructor(
 
     val pageCount: Int get() = ratios.size
 
+    /** Nothing is drawn from it any more. */
+    val isClosed: Boolean get() = doc.isClosed
+
     class PasswordProtected : Exception()
 
     companion object {
@@ -88,15 +91,17 @@ class PdfDoc private constructor(
     }
 
     /**
-     * Draws page [index] into [bitmap]: the whole page is [drawW] x [drawH] pixels and the bitmap shows the part of it
-     * that starts at ([startX], [startY]) (zero or negative), so a zoomed page is drawn only where it is on screen.
+     * Draws page [index] into a new [width] x [height] picture: the whole page is [drawW] x [drawH] pixels and the picture
+     * shows the part of it that starts at ([startX], [startY]) (zero or negative), so a zoomed page is drawn only where it
+     * is on screen. Null when its turn came and it was no longer [wanted].
      */
-    suspend fun render(index: Int, bitmap: Bitmap, startX: Int, startY: Int, drawW: Int, drawH: Int, wanted: () -> Boolean = { true }): Boolean = withContext(thread) {
-        // a render queued behind others may no longer be wanted by the time its turn comes
-        if (doc.isClosed || !wanted()) return@withContext false
+    suspend fun render(index: Int, width: Int, height: Int, startX: Int, startY: Int, drawW: Int, drawH: Int, wanted: () -> Boolean = { true }): Bitmap? = withContext(thread) {
+        // a render queued behind others may no longer be wanted by the time its turn comes: nothing is made for it
+        if (doc.isClosed || !wanted()) return@withContext null
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.WHITE)
         doc.openPage(index).use { it.renderPageBitmap(bitmap, startX, startY, drawW, drawH, true, false, Color.WHITE, Color.WHITE) }
-        true
+        bitmap
     }
 
     /** The characters of page [index] from its own text layer; empty for a page that is a picture. */
