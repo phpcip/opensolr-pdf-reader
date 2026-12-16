@@ -172,7 +172,7 @@ class MainActivity : ComponentActivity() {
                         copied = null
                         dir.deleteRecursively()
                         dir.mkdirs()
-                        if (regular) copy(fd, out) else FileInputStream(fd.fileDescriptor).use { input -> out.outputStream().use { input.copyTo(it) } }
+                        if (regular) copy(fd, stat.st_size, out) else FileInputStream(fd.fileDescriptor).use { input -> out.outputStream().use { input.copyTo(it) } }
                         if (out.length() == stat.st_size) copied = now
                     }
                 } ?: return@withContext null
@@ -183,11 +183,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun copy(from: ParcelFileDescriptor, to: File) = FileInputStream(from.fileDescriptor).channel.use { input ->
+    private fun copy(from: ParcelFileDescriptor, size: Long, to: File) = FileInputStream(from.fileDescriptor).channel.use { input ->
         FileOutputStream(to).channel.use { output ->
             var at = 0L
-            while (true) {
-                val n = input.transferTo(at, 64L * 1024 * 1024, output)
+            // never asked for more than the file has: some versions of the system fail at that
+            while (at < size) {
+                val n = input.transferTo(at, minOf(size - at, 64L * 1024 * 1024), output)
                 if (n <= 0) break
                 at += n
             }
