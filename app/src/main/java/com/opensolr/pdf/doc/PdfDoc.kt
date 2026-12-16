@@ -5,7 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.RectF
 import android.net.Uri
+import android.os.Debug
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import io.legere.pdfiumandroid.PdfDocument
 import io.legere.pdfiumandroid.PdfPage
 import io.legere.pdfiumandroid.PdfPasswordException
@@ -18,6 +20,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.util.concurrent.Executors
+import kotlin.math.max
 
 /**
  * One character of a page: its text, what follows it (a space, a line break or nothing), its box as fractions of the
@@ -27,12 +30,15 @@ class Glyph(val text: String, val after: String, val box: RectF, val word: Int)
 
 /** One open PDF. PDFium is used from a single thread, so every call goes through [thread]. */
 class PdfDoc private constructor(
-    private val doc: PdfDocument,
+    /** Only touched on [thread], where another one may take its place, see [reopen]. */
+    private var doc: PdfDocument,
     private val fd: ParcelFileDescriptor,
     /** height / width of every page; the first [MEASURED_AT_OPEN] are read at open, the rest start as the first page's and come in with [measure] */
     val ratios: FloatArray,
     /** Pages whose size is read so far; the others hold an estimate. */
     var measured: Int,
+    /** Opening the file again costs next to nothing; a damaged one is read whole each time, and one from afar waits. */
+    private val quick: Boolean,
 ) : Closeable {
 
     val pageCount: Int get() = ratios.size
@@ -63,8 +69,9 @@ class PdfDoc private constructor(
         private fun read(context: Context, uri: Uri): PdfDoc {
             val pdfium = core ?: PdfiumCore(context.applicationContext, Config(DefaultLogger(), AlreadyClosedBehavior.IGNORE)).also { core = it }
             val fd = context.contentResolver.openFileDescriptor(uri, "r") ?: throw IllegalStateException("no file")
+            val started = SystemClock.elapsedRealtime()
             val doc = try {
-                pdfium.newDocument(fd)
+                openOn(pdfium, fd)
             } catch (e: PdfPasswordException) {
                 fd.close()
                 throw PasswordProtected()
@@ -72,13 +79,25 @@ class PdfDoc private constructor(
                 fd.close()
                 throw e
             }
+            val quick = SystemClock.elapsedRealtime() - started < QUICK_MS
             val n = doc.getPageCount()
             // a long document opens at once: the first pages are measured now, the rest a chunk at a time after
             val first = minOf(n, MEASURED_AT_OPEN)
             val ratios = FloatArray(n)
             for (i in 0 until first) ratios[i] = ratioOf(doc, i)
             if (first > 0) for (i in first until n) ratios[i] = ratios[first - 1]
-            return PdfDoc(doc, fd, ratios, first)
+            return PdfDoc(doc, fd, ratios, first, quick)
+        }
+
+        /** The library closes the descriptor it is given together with the document, so it gets one of its own. */
+        private fun openOn(pdfium: PdfiumCore, fd: ParcelFileDescriptor): PdfDocument {
+            val own = fd.dup()
+            return try {
+                pdfium.newDocument(own)
+            } catch (e: Exception) {
+                own.close()
+                throw e
+            }
         }
 
         /** The size stands in the page's entry: opening the page would read its pictures too, and keep them until the document is closed. */
@@ -93,6 +112,11 @@ class PdfDoc private constructor(
 
         /** The rest are measured in chunks of this size, between renders. */
         const val MEASURED_AT_ONCE = 512
+
+        /** How much of the file may stay in memory, see [reopen]. */
+        private const val HELD_AT_MOST = 128L * 1024 * 1024
+
+        private const val QUICK_MS = 300
     }
 
     /** The page last drawn in parts, only touched on [thread]: open, with the pictures it decoded, until another one is asked for. */
@@ -102,7 +126,10 @@ class PdfDoc private constructor(
         val open = page
         if (open != null && open.pageIndex == index) return block(open)
         closePage()
+        if (held > HELD_AT_MOST) reopen()
+        val before = Debug.getNativeHeapAllocatedSize()
         val fresh = doc.openPage(index)
+        held += max(0L, Debug.getNativeHeapAllocatedSize() - before)
         if (!keep) return fresh.use(block)
         page = fresh
         return block(fresh)
@@ -111,6 +138,26 @@ class PdfDoc private constructor(
     private fun closePage() {
         page?.close()
         page = null
+    }
+
+    /** What opening the pages gone through has read, pictures and all: PDFium lets go of it only when the document is closed. */
+    private var held = 0L
+
+    /** The file opened anew, and what was read of it so far let go. */
+    private fun reopen() {
+        held = 0
+        if (!quick) return
+        val fresh = try {
+            openOn(core ?: return, fd)
+        } catch (_: Exception) {
+            return
+        }
+        // the file is no longer the one on screen: what was opened first goes on
+        val stale = if (fresh.getPageCount() == ratios.size) doc.also { doc = fresh } else fresh
+        try {
+            stale.close()
+        } catch (_: Exception) {
+        }
     }
 
     /** Reads the size of the next chunk of pages; returns their ratios, starting at [measured], or null when all are known. */
