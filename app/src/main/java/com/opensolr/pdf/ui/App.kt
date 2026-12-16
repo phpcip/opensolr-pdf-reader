@@ -16,17 +16,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -50,6 +54,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
@@ -212,7 +217,10 @@ private fun Viewer(activity: MainActivity, doc: PdfDoc) {
             modifier = Modifier.fillMaxSize(),
         )
 
-        val bottom = max(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(), 28.dp)
+        // kept at hand while the controls are hidden too, so their sizes are right when the bars come back with them; read
+        // only where they are laid out: the bars slide, and reading them here would build everything again at each step
+        val statusBars = WindowInsets.statusBars
+        val navigationBars = WindowInsets.navigationBars
 
         if (reading) {
             Box(Modifier.align(Alignment.TopCenter).padding(top = max(WindowInsets.statusBars.asPaddingValues().calculateTopPadding(), 24.dp) + 8.dp)) {
@@ -243,10 +251,11 @@ private fun Viewer(activity: MainActivity, doc: PdfDoc) {
         }
 
         if (chrome) {
-            val topInset = max(WindowInsets.statusBars.asPaddingValues().calculateTopPadding(), 24.dp)
             // back on the left, the file's name in the rest of the row, as long as the screen lets it
             Row(
-                Modifier.align(Alignment.TopStart).fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = topInset + 6.dp),
+                // in a layer of its own, as the bar below: the pages moving under it do not draw it again
+                Modifier.align(Alignment.TopStart).graphicsLayer().fillMaxWidth()
+                    .windowInsetsPadding(statusBars.union(WindowInsets(top = 24.dp)).only(WindowInsetsSides.Top)).padding(start = 8.dp, end = 8.dp, top = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -272,15 +281,16 @@ private fun Viewer(activity: MainActivity, doc: PdfDoc) {
             }
         }
 
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+        Column(Modifier.align(Alignment.BottomCenter).graphicsLayer().fillMaxWidth()) {
             if (chrome) {
                 Row(
-                    Modifier.fillMaxWidth().background(Band).border(1.dp, Line).padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = bottom),
+                    Modifier.fillMaxWidth().background(Band).border(1.dp, Line).padding(start = 14.dp, end = 10.dp, top = 10.dp)
+                        .windowInsetsPadding(navigationBars.union(WindowInsets(bottom = 28.dp)).only(WindowInsetsSides.Bottom)),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     // the page in a framed box: a tap on it to type a page and jump there
-                    Box(Modifier.weight(1f)) { PageJump(pageNow + 1, doc.pageCount) { n -> pdfView?.goToPage(n - 1) } }
+                    Box(Modifier.weight(1f)) { PageJump({ pageNow + 1 }, doc.pageCount) { n -> pdfView?.goToPage(n - 1) } }
                     // read from the right edge: Add to Dropbox, the two apps shared to most, Share, then Print
                     IconButton(R.drawable.ic_print, stringResource(R.string.print)) { Haptics.tap(view); activity.print() }
                     IconButton(R.drawable.ic_share, stringResource(R.string.share)) { share(null) }
@@ -375,7 +385,9 @@ private fun Pill(text: String) {
  * Go, Enter, or the Go button shown while typing) jumps there. Leaving it puts the page back.
  */
 @Composable
-private fun PageJump(page: Int, count: Int, onGo: (Int) -> Unit) {
+private fun PageJump(pageOf: () -> Int, count: Int, onGo: (Int) -> Unit) {
+    // read in here: a page going by builds this box again, not the whole screen
+    val page = pageOf()
     var focused by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(page.toString())) }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
