@@ -75,7 +75,9 @@ import com.opensolr.pdf.MainActivity
 import com.opensolr.pdf.R
 import com.opensolr.pdf.ShareTargets
 import com.opensolr.pdf.doc.PdfDoc
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Accent = Color(0xFFC05520)
 private val Ink = Color(0xFF111111)
@@ -155,13 +157,20 @@ private fun Viewer(activity: MainActivity, doc: PdfDoc) {
     var selTop by remember(doc) { mutableStateOf(0f) }
     var selBottom by remember(doc) { mutableStateOf(0f) }
     var reading by remember(doc) { mutableStateOf(false) }
-    var targets by remember { mutableStateOf(Targets.read(context)) }
+    var targets by remember { mutableStateOf<Targets?>(null) }
     var pdfView by remember { mutableStateOf<PdfView?>(null) }
 
-    // the apps sharing goes to change while the app is away: read again on every return
+    // the apps sharing goes to change while the app is away: after a return they are read again when the controls show them
+    var stale by remember { mutableStateOf(true) }
+    LaunchedEffect(stale, chrome) {
+        if (stale && (chrome || targets == null)) {
+            targets = withContext(Dispatchers.IO) { Targets.read(context) }
+            stale = false
+        }
+    }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) targets = Targets.read(context) }
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) stale = true }
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
@@ -273,8 +282,8 @@ private fun Viewer(activity: MainActivity, doc: PdfDoc) {
                     // read from the right edge: Add to Dropbox, the two apps shared to most, Share, then Print
                     IconButton(R.drawable.ic_print, stringResource(R.string.print)) { Haptics.tap(view); activity.print() }
                     IconButton(R.drawable.ic_share, stringResource(R.string.share)) { share(null) }
-                    targets.top.reversed().forEach { t -> AppIcon(t) { share(t) } }
-                    targets.dropbox?.let { t -> AppIcon(t) { share(t) } }
+                    targets?.top?.reversed()?.forEach { t -> AppIcon(t) { share(t) } }
+                    targets?.dropbox?.let { t -> AppIcon(t) { share(t) } }
                 }
             }
         }
@@ -284,7 +293,7 @@ private fun Viewer(activity: MainActivity, doc: PdfDoc) {
 /** Add to Dropbox (when the Dropbox app is installed) and the two apps shared to most. */
 private class Targets(val dropbox: ShareTargets.Target?, val top: List<ShareTargets.Target>) {
     companion object {
-        fun read(context: Context) = Targets(ShareTargets.dropbox(context), ShareTargets.top(context))
+        fun read(context: Context) = ShareTargets.handlers(context).let { Targets(ShareTargets.dropbox(context, it), ShareTargets.top(context, it)) }
     }
 }
 

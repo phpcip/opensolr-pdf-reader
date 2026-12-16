@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
@@ -21,24 +22,25 @@ object ShareTargets {
 
     private fun sendIntent() = Intent(Intent.ACTION_SEND).setType("application/pdf")
 
-    private fun handlers(context: Context) = context.packageManager.let { pm ->
+    /** Every app that takes a PDF, asked of the system once for both rows below. */
+    fun handlers(context: Context): List<ResolveInfo> = context.packageManager.let { pm ->
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) pm.queryIntentActivities(sendIntent(), PackageManager.ResolveInfoFlags.of(0))
         else @Suppress("DEPRECATION") pm.queryIntentActivities(sendIntent(), 0)
     }
 
     /** Add to Dropbox: the Dropbox app's own upload screen, whenever the Dropbox app is on the phone. */
-    fun dropbox(context: Context): Target? {
+    fun dropbox(context: Context, handlers: List<ResolveInfo>): Target? {
         val pm = context.packageManager
-        val info = handlers(context).filter { it.activityInfo.packageName == DROPBOX }
+        val info = handlers.filter { it.activityInfo.packageName == DROPBOX }
             .let { list -> list.firstOrNull { it.activityInfo.name == DROPBOX_SEND } ?: list.firstOrNull() } ?: return null
         return Target(ComponentName(info.activityInfo.packageName, info.activityInfo.name), info.loadLabel(pm).toString(), info.loadIcon(pm))
     }
 
     /** The two apps PDFs were shared to most often from here, Dropbox aside. */
-    fun top(context: Context): List<Target> {
+    fun top(context: Context, handlers: List<ResolveInfo>): List<Target> {
         val pm = context.packageManager
         val counts = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
-        return handlers(context)
+        return handlers
             .filter { it.activityInfo.packageName != DROPBOX }
             .map { it to ((counts[ComponentName(it.activityInfo.packageName, it.activityInfo.name).flattenToString()] as? Int) ?: 0) }
             .filter { it.second > 0 }
