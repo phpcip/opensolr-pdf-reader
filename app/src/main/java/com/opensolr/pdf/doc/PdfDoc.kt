@@ -13,6 +13,7 @@ import io.legere.pdfiumandroid.PdfiumCore
 import io.legere.pdfiumandroid.util.AlreadyClosedBehavior
 import io.legere.pdfiumandroid.util.Config
 import io.legere.pdfiumandroid.DefaultLogger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.Closeable
@@ -36,8 +37,10 @@ class PdfDoc private constructor(
 
     val pageCount: Int get() = ratios.size
 
-    /** Nothing is drawn from it any more. */
-    val isClosed: Boolean get() = doc.isClosed
+    /** Nothing is read from it any more, also while its closing still waits its turn on [thread]. */
+    @Volatile
+    var isClosed = false
+        private set
 
     class PasswordProtected : Exception()
 
@@ -46,7 +49,18 @@ class PdfDoc private constructor(
 
         private var core: PdfiumCore? = null
 
-        suspend fun open(context: Context, uri: Uri): PdfDoc = withContext(thread) {
+        suspend fun open(context: Context, uri: Uri): PdfDoc {
+            var opened: PdfDoc? = null
+            try {
+                return withContext(thread) { read(context, uri).also { opened = it } }
+            } catch (e: CancellationException) {
+                // the screen that asked for it is gone: nobody else would close it
+                opened?.close()
+                throw e
+            }
+        }
+
+        private fun read(context: Context, uri: Uri): PdfDoc {
             val pdfium = core ?: PdfiumCore(context.applicationContext, Config(DefaultLogger(), AlreadyClosedBehavior.IGNORE)).also { core = it }
             val fd = context.contentResolver.openFileDescriptor(uri, "r") ?: throw IllegalStateException("no file")
             val doc = try {
@@ -64,7 +78,7 @@ class PdfDoc private constructor(
             val ratios = FloatArray(n)
             for (i in 0 until first) ratios[i] = ratioOf(doc, i)
             if (first > 0) for (i in first until n) ratios[i] = ratios[first - 1]
-            PdfDoc(doc, fd, ratios, first)
+            return PdfDoc(doc, fd, ratios, first)
         }
 
         /** The size stands in the page's entry: opening the page would read its pictures too, and keep them until the document is closed. */
@@ -83,7 +97,7 @@ class PdfDoc private constructor(
 
     /** Reads the size of the next chunk of pages; returns their ratios, starting at [measured], or null when all are known. */
     suspend fun measure(): Pair<Int, FloatArray>? = withContext(thread) {
-        if (doc.isClosed || measured >= ratios.size) return@withContext null
+        if (isClosed || measured >= ratios.size) return@withContext null
         val from = measured
         val to = minOf(ratios.size, from + MEASURED_AT_ONCE)
         val out = FloatArray(to - from) { ratioOf(doc, from + it) }
@@ -97,7 +111,7 @@ class PdfDoc private constructor(
      */
     suspend fun render(index: Int, width: Int, height: Int, startX: Int, startY: Int, drawW: Int, drawH: Int, wanted: () -> Boolean = { true }): Bitmap? = withContext(thread) {
         // a render queued behind others may no longer be wanted by the time its turn comes: nothing is made for it
-        if (doc.isClosed || !wanted()) return@withContext null
+        if (isClosed || !wanted()) return@withContext null
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.WHITE)
         doc.openPage(index).use { it.renderPageBitmap(bitmap, startX, startY, drawW, drawH, true, false, Color.WHITE, Color.WHITE) }
@@ -106,7 +120,7 @@ class PdfDoc private constructor(
 
     /** The characters of page [index] from its own text layer; empty for a page that is a picture. */
     suspend fun glyphs(index: Int): List<Glyph> = withContext(thread) {
-        if (doc.isClosed) return@withContext emptyList()
+        if (isClosed) return@withContext emptyList()
         doc.openPage(index).use { page ->
             val w = page.getPageWidthPoint().toFloat().coerceAtLeast(1f)
             val h = page.getPageHeightPoint().toFloat().coerceAtLeast(1f)
@@ -141,14 +155,19 @@ class PdfDoc private constructor(
         }
     }
 
+    /** The closing waits on [thread] for the page being drawn there, never the screen. */
     override fun close() {
-        try {
-            doc.close()
-        } catch (_: Exception) {
-        }
-        try {
-            fd.close()
-        } catch (_: Exception) {
+        if (isClosed) return
+        isClosed = true
+        thread.executor.execute {
+            try {
+                doc.close()
+            } catch (_: Exception) {
+            }
+            try {
+                fd.close()
+            } catch (_: Exception) {
+            }
         }
     }
 }
