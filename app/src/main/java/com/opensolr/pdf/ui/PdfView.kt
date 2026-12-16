@@ -25,9 +25,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** The most a page's picture holds, 32 MB: the pages on screen and their neighbours then fit in the 128 MB the pictures may take at all. */
@@ -117,7 +119,7 @@ class PdfView(context: Context) : View(context) {
     @Volatile private var lastSeen = -1
     @Volatile private var layoutGen = 0
 
-    private class Detail(val docRect: RectF, val bitmap: Bitmap)
+    private class Detail(val docRect: RectF, val scale: Float, val bitmap: Bitmap)
 
     private val details = HashMap<Int, Detail>()
     @Volatile private var detailGen = 0
@@ -178,10 +180,14 @@ class PdfView(context: Context) : View(context) {
         super.onSizeChanged(w, h, oldw, oldh)
         // keep the same place in the document when the screen turns
         val anchor = if (total > 0) (oy + oldh / 2f) / (total * scale) else 0f
-        base.evictAll()
-        base.resize(baseBudget())
-        dropDetails()
+        val drawnAt = docW
         relayout()
+        // the pages keep their size when only the height changed, and so do their pictures
+        if (docW != drawnAt) {
+            base.evictAll()
+            base.resize(baseBudget())
+            dropDetails()
+        }
         if (total > 0) oy = anchor * total * scale - h / 2f
         clamp()
         invalidate()
@@ -430,6 +436,10 @@ class PdfView(context: Context) : View(context) {
             val v = RectF(max(0f, r.left), max(0f, r.top), min(width.toFloat(), r.right), min(height.toFloat(), r.bottom))
             if (v.width() < 1f || v.height() < 1f) continue
             val docRect = RectF((v.left + ox) / s, (v.top + oy) / s, (v.right + ox) / s, (v.bottom + oy) / s)
+            // what is on screen is sharp already: nothing moved, or by whole pixels inside what was drawn
+            val drawn = details[i]
+            if (drawn != null && drawn.scale == s && drawn.docRect.contains(docRect) &&
+                wholePixels((docRect.left - drawn.docRect.left) * s) && wholePixels((docRect.top - drawn.docRect.top) * s)) continue
             val bw = v.width().toInt()
             val bh = v.height().toInt()
             val startX = (r.left - v.left).toInt()
@@ -441,7 +451,7 @@ class PdfView(context: Context) : View(context) {
                     // the pages moved again while this waited its turn: it is not drawn at all
                     val bmp = d.render(i, bw, bh, startX, startY, drawW, drawH) { gen == detailGen } ?: return@launch
                     if (gen == detailGen && doc === d) {
-                        details[i] = Detail(docRect, bmp)
+                        details[i] = Detail(docRect, s, bmp)
                         invalidate()
                     }
                 } catch (_: Exception) {
@@ -450,6 +460,8 @@ class PdfView(context: Context) : View(context) {
         }
         details.keys.retainAll(visibleRange().toSet())
     }
+
+    private fun wholePixels(d: Float) = abs(d - d.roundToInt()) < 0.05f
 
     // ---------------- gestures ----------------
 
