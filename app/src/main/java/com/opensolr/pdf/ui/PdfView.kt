@@ -825,6 +825,15 @@ class PdfView(context: Context) : View(context) {
         scheduleDetails()
     }
 
+    /** Out of sight: only the pages on screen are kept, to be there at once on return. */
+    fun trim() {
+        val seen = visibleRange()
+        for (i in base.snapshot().keys) if (i !in seen) base.remove(i)
+        doc?.trim()
+        // drawn anew on return, which asks for the neighbours again
+        invalidate()
+    }
+
     fun clearSelection() {
         selStart = null
         selEnd = null

@@ -122,6 +122,14 @@ object Ocr {
         }
     }
 
+    /** Lets go of the models, once the page being read is done; the next long press loads them again. */
+    suspend fun release() = withContext(Dispatchers.Default) {
+        lock.withLock {
+            api?.recycle()
+            api = null
+        }
+    }
+
     private fun read(tess: TessBaseAPI, image: Bitmap, mode: Int): List<Glyph> {
         tess.setPageSegMode(mode)
         tess.setImage(image)

@@ -116,6 +116,9 @@ class PdfDoc private constructor(
         /** How much of the file may stay in memory, see [reopen]. */
         private const val HELD_AT_MOST = 128L * 1024 * 1024
 
+        /** From how much on it is let go when the app goes out of sight. */
+        private const val WORTH_LETTING_GO = 16L * 1024 * 1024
+
         private const val QUICK_MS = 300
     }
 
@@ -219,6 +222,13 @@ class PdfDoc private constructor(
                 out
             }
         }
+    }
+
+    /** Out of sight: what is open and what was read is let go; the next page drawn reads what it needs. */
+    fun trim() = thread.executor.execute {
+        if (isClosed) return@execute
+        closePage()
+        if (held > WORTH_LETTING_GO) reopen()
     }
 
     /** The closing waits on [thread] for the page being drawn there, never the screen. */

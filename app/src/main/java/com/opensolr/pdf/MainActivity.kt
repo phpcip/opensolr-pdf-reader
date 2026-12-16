@@ -21,8 +21,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
+import com.opensolr.pdf.doc.Ocr
 import com.opensolr.pdf.doc.PdfDoc
 import com.opensolr.pdf.ui.App
+import com.opensolr.pdf.ui.PdfView
 import com.opensolr.pdf.update.Updates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -44,6 +46,9 @@ class MainActivity : ComponentActivity() {
     var checking by mutableStateOf(false)
 
     private var uri: Uri? = null
+
+    /** The pages on screen, told when they go out of sight. */
+    var pages: PdfView? = null
 
     /** The app that sent the PDF (its name for the back button), or null when it was picked here. */
     var caller by mutableStateOf<String?>(null)
@@ -235,8 +240,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Out of sight, the app holds only what it takes to be back at once: the larger it is, the sooner the system ends it. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level < TRIM_MEMORY_UI_HIDDEN) return
+        pages?.trim()
+        lifecycleScope.launch { Ocr.release() }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
-        if (isFinishing) doc?.close()
+        // also when the system makes this screen anew: the new one opens the document for itself
+        doc?.close()
     }
 }

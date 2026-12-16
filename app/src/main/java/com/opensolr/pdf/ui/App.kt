@@ -195,6 +195,7 @@ private fun Viewer(activity: MainActivity, doc: PdfDoc) {
             factory = { ctx ->
                 PdfView(ctx).also { v ->
                     pdfView = v
+                    activity.pages = v
                     v.listener = object : PdfView.Listener {
                         override fun onTap() { chrome = !chrome }
                         override fun onPage(page: Int, count: Int) { pageNow = page }
@@ -206,6 +207,7 @@ private fun Viewer(activity: MainActivity, doc: PdfDoc) {
                     v.doc = doc
                 }
             },
+            onRelease = { if (activity.pages === it) activity.pages = null },
             update = { it.doc = doc },
             modifier = Modifier.fillMaxSize(),
         )
