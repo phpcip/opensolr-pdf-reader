@@ -20,11 +20,13 @@ import android.widget.OverScroller
 import com.opensolr.pdf.doc.Ocr
 import com.opensolr.pdf.doc.PdfDoc
 import com.opensolr.pdf.doc.Glyph
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -125,7 +127,10 @@ class PdfView(context: Context) : View(context) {
     @Volatile private var detailGen = 0
 
     private val glyphs = HashMap<Int, List<Glyph>>()
-    private val loading = HashSet<Int>()
+    /** The pages whose characters are being read or wait their turn, with what a long press on each is to do then. */
+    private val loading = HashMap<Int, (() -> Unit)?>()
+    /** The pages a drag went past and left before their turn came, so not read. */
+    private val leftBehind = HashSet<Int>()
 
     /** A place in the text: a page and a character on it. */
     private data class Pos(val page: Int, val idx: Int) : Comparable<Pos> {
@@ -165,8 +170,11 @@ class PdfView(context: Context) : View(context) {
         dropDetails()
         glyphs.clear()
         loading.clear()
+        leftBehind.clear()
         selStart = null
         selEnd = null
+        dragging = 0
+        pressed = false
         scale = 1f
         ox = 0f
         oy = 0f
@@ -624,29 +632,50 @@ class PdfView(context: Context) : View(context) {
     private fun glyphsOf(page: Int, then: (() -> Unit)? = null): List<Glyph>? {
         glyphs[page]?.let { return it }
         val d = doc ?: return null
-        if (!loading.add(page)) return null
+        if (page in loading) {
+            if (loading[page] == null) loading[page] = then
+            return null
+        }
+        loading[page] = then
         scope.launch {
-            var list = try { d.glyphs(page) } catch (_: Exception) { emptyList() }
-            if (list.isEmpty()) {
+            var list: List<Glyph>? = try { d.glyphs(page) } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+            if (list.isNullOrEmpty()) {
                 listener?.onBusy(true)
                 list = try {
                     val w = (docW * 2f).coerceIn(1600f, 2480f).toInt()
                     val h = (w * d.ratios[page]).toInt().coerceAtMost(w * 4)
-                    val bmp = d.render(page, w, h, 0, 0, w, h)
-                    if (bmp == null) emptyList() else Ocr.glyphs(context, bmp).also { bmp.recycle() }
+                    Ocr.glyphs(context) { if (withContext(Dispatchers.Main) { textWanted(page) }) d.render(page, w, h, 0, 0, w, h) else null }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Throwable) {
                     emptyList()
                 } finally {
                     listener?.onBusy(false)
                 }
             }
-            loading.remove(page)
             if (doc !== d) return@launch
+            val done = loading.remove(page)
+            // not read, as nobody needed it when its turn came: asked for again, it is read then
+            if (list == null) { leftBehind += page; return@launch }
+            leftBehind -= page
             glyphs[page] = list
             invalidate()
-            then?.invoke()
+            done?.invoke()
         }
         return null
+    }
+
+    /**
+     * Whether the characters of [page] are still needed when their turn comes: a long press waits for them, the selection
+     * runs over the page or, while one of its ends is dragged, would run over it up to the pages the finger has reached.
+     */
+    private fun textWanted(page: Int): Boolean {
+        if (loading[page] != null) return true
+        val a = selStart ?: return false
+        val b = selEnd ?: return false
+        val seen = visibleRange()
+        if (dragging != 0) return page >= min(a.page, seen.first) && page <= max(b.page, seen.last)
+        return page in seen || page in a.page..b.page
     }
 
     private fun startSelection(x: Float, y: Float) {
@@ -715,6 +744,11 @@ class PdfView(context: Context) : View(context) {
         val (nx, ny) = pointOnPage(page, tx, ty)
         val k = nearest(list, nx.coerceIn(-0.05f, 1.05f), ny.coerceIn(-0.05f, 1.05f))
         if (k < 0) return
+        // a page left behind by an earlier drag is read before the selection runs over it, or its text would be missing
+        val other = (if (dragging == 2) selStart else selEnd)!!.page
+        val unread = leftBehind.filter { it in min(page, other)..max(page, other) }
+        unread.forEach { glyphsOf(it) }
+        if (unread.isNotEmpty()) return
         val p = Pos(page, k)
         if (dragging == 2) selEnd = p else selStart = p
         val a = selStart!!

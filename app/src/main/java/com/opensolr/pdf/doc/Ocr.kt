@@ -103,17 +103,23 @@ object Ocr {
         return out
     }
 
-    /** The characters of [page] with their boxes as fractions of the picture, y down, grouped into words. */
-    suspend fun glyphs(context: Context, page: Bitmap): List<Glyph> = withContext(Dispatchers.Default) {
+    /**
+     * The characters of a page with their boxes as fractions of its picture, y down, grouped into words. One page is read at
+     * a time: [picture] is asked to draw it when its turn comes, or gives null when nobody needs it any more, and so does this.
+     */
+    suspend fun glyphs(context: Context, picture: suspend () -> Bitmap?): List<Glyph>? = withContext(Dispatchers.Default) {
         lock.withLock {
+            val page = picture() ?: return@withLock null
             val tess = api ?: TessBaseAPI().also {
                 if (!it.init(dataDir(context.applicationContext).absolutePath, LANGS, TessBaseAPI.OEM_LSTM_ONLY)) {
                     it.recycle()
+                    page.recycle()
                     return@withLock emptyList()
                 }
                 api = it
             }
             val image = prepare(page)
+            page.recycle()
             // the page laid out on its own, and the page read as one block: whichever finds more text wins
             val auto = read(tess, image, TessBaseAPI.PageSegMode.PSM_AUTO)
             val block = read(tess, image, TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK)
