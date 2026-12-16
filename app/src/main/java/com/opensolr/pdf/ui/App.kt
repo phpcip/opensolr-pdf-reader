@@ -195,7 +195,7 @@ private fun Viewer(activity: MainActivity, doc: PdfDoc) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFFE9E6E1))) {
+    Box(Modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
                 PdfView(ctx).also { v ->

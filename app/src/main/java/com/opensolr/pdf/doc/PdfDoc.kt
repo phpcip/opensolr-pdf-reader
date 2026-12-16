@@ -185,6 +185,8 @@ class PdfDoc private constructor(
         bitmap.eraseColor(Color.WHITE)
         // a page drawn in parts is drawn again at each stop
         onPage(index, keep = width < drawW || height < drawH) { it.renderPageBitmap(bitmap, startX, startY, drawW, drawH, true, false, Color.WHITE, Color.WHITE) }
+        // all of it is painted over white: drawn as it is, not blended with what is under it
+        bitmap.setHasAlpha(false)
         if (shown) bitmap.prepareToDraw()
         bitmap
     }

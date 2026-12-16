@@ -277,9 +277,11 @@ class PdfView(context: Context) : View(context) {
         lastSeen = range.last
         for (i in range) {
             val r = pageScreen(i, rect)
-            canvas.drawRect(r, white)
             val b = base.get(i)
-            if (b != null) canvas.drawBitmap(b, null, r, bitmapPaint) else requestBase(i)
+            if (b != null) canvas.drawBitmap(b, null, r, bitmapPaint) else {
+                canvas.drawRect(r, white)
+                requestBase(i)
+            }
             if (needsDetail(i)) details[i]?.let { d ->
                 dst.set(d.docRect.left * scale - ox, d.docRect.top * scale - oy, d.docRect.right * scale - ox, d.docRect.bottom * scale - oy)
                 canvas.drawBitmap(d.bitmap, null, dst, bitmapPaint)
