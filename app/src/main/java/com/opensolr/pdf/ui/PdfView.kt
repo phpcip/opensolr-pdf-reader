@@ -28,6 +28,13 @@ import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
+
+/** The most a page's picture holds, 32 MB: the pages on screen and their neighbours then fit in the 128 MB the pictures may take at all. */
+private const val MAX_PIXELS = 8 * 1024 * 1024
+
+/** The longest picture a graphics chip takes in one piece. */
+private const val MAX_SIDE = 16 * 1024
 
 /**
  * The pages, one under the other, the width of the screen. Pinch and double tap zoom, drag and fling move the
@@ -80,9 +87,10 @@ class PdfView(context: Context) : View(context) {
                 }
                 relayout()
                 if (anchor >= 0 && anchor < tops.size) oy = (tops[anchor] + within * heights[anchor]) * scale
-                details.clear()
+                dropDetails()
                 clamp()
                 invalidate()
+                sharpen()
             }
         }
     }
@@ -145,8 +153,9 @@ class PdfView(context: Context) : View(context) {
 
     private fun reset() {
         base.evictAll()
+        base.resize(baseBudget())
         pending.clear()
-        details.clear()
+        dropDetails()
         glyphs.clear()
         loading.clear()
         selStart = null
@@ -157,6 +166,7 @@ class PdfView(context: Context) : View(context) {
         currentPage = -1
         relayout()
         invalidate()
+        sharpen()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -164,11 +174,13 @@ class PdfView(context: Context) : View(context) {
         // keep the same place in the document when the screen turns
         val anchor = if (total > 0) (oy + oldh / 2f) / (total * scale) else 0f
         base.evictAll()
-        details.clear()
+        base.resize(baseBudget())
+        dropDetails()
         relayout()
         if (total > 0) oy = anchor * total * scale - h / 2f
         clamp()
         invalidate()
+        sharpen()
     }
 
     private fun relayout() {
@@ -246,7 +258,7 @@ class PdfView(context: Context) : View(context) {
             canvas.drawRect(r, white)
             val b = base.get(i)
             if (b != null) canvas.drawBitmap(b, null, r, bitmapPaint) else requestBase(i)
-            if (scale > 1.01f) details[i]?.let { d ->
+            if (needsDetail(i)) details[i]?.let { d ->
                 dst.set(d.docRect.left * scale - ox, d.docRect.top * scale - oy, d.docRect.right * scale - ox, d.docRect.bottom * scale - oy)
                 canvas.drawBitmap(d.bitmap, null, dst, bitmapPaint)
             }
@@ -254,6 +266,7 @@ class PdfView(context: Context) : View(context) {
         }
         // the neighbours are ready before they scroll in
         if (!range.isEmpty()) {
+            makeRoom(range)
             if (range.first > 0) requestBase(range.first - 1)
             if (range.last < tops.size - 1) requestBase(range.last + 1)
         }
@@ -335,6 +348,26 @@ class PdfView(context: Context) : View(context) {
         }
     }
 
+    /** How large page [i]'s picture is against the page: 1, or less for a page so long that a whole picture of it is too much. */
+    private fun pictureScale(i: Int): Float {
+        val pixels = docW * heights[i]
+        return if (pixels <= MAX_PIXELS) 1f else min(sqrt(MAX_PIXELS / pixels), MAX_SIDE / heights[i])
+    }
+
+    private fun pictureWidth(i: Int) = (docW * pictureScale(i)).toInt()
+
+    private fun pictureHeight(i: Int) = (heights[i] * pictureScale(i)).toInt()
+
+    /** Whether the picture of page [i] is too small for what is on screen, so its visible part is drawn on its own. */
+    private fun needsDetail(i: Int) = scale > 1.01f || pictureScale(i) < 1f
+
+    /** The pages on screen and their neighbours always fit: otherwise each one drawn throws another out, and they are drawn again without end. */
+    private fun makeRoom(range: IntRange) {
+        var bytes = 0L
+        for (i in max(0, range.first - 1)..min(tops.size - 1, range.last + 1)) bytes += 4L * pictureWidth(i) * pictureHeight(i)
+        if (bytes > base.maxSize()) base.resize(bytes.toInt())
+    }
+
     private fun near(i: Int): Boolean {
         val r = visibleRange()
         return !r.isEmpty() && i >= r.first - 2 && i <= r.last + 2
@@ -343,8 +376,8 @@ class PdfView(context: Context) : View(context) {
     private fun requestBase(i: Int) {
         val d = doc ?: return
         if (i in pending || base.get(i) != null) return
-        val w = docW.toInt()
-        val h = heights[i].toInt()
+        val w = pictureWidth(i)
+        val h = pictureHeight(i)
         if (w <= 0 || h <= 0) return
         pending += i
         scope.launch {
@@ -353,7 +386,7 @@ class PdfView(context: Context) : View(context) {
                 val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 d.render(i, bmp, 0, 0, w, h)
                 // a page whose real size came in while it was drawn is drawn again at that size
-                if (doc === d && docW.toInt() == w && i < heights.size && heights[i].toInt() == h) base.put(i, bmp)
+                if (doc === d && i < heights.size && pictureWidth(i) == w && pictureHeight(i) == h) base.put(i, bmp)
                 invalidate()
             } catch (_: Exception) {
             } finally {
@@ -367,8 +400,18 @@ class PdfView(context: Context) : View(context) {
     private fun scheduleDetails() {
         // the pages stopped: the bar over the selection comes back where the selection now is
         publishSelection()
+        sharpen()
+    }
+
+    private fun sharpen() {
         removeCallbacks(detailTask)
-        if (scale > 1.01f) postDelayed(detailTask, 120) else details.clear()
+        if (visibleRange().any { needsDetail(it) }) postDelayed(detailTask, 120) else dropDetails()
+    }
+
+    /** Also those still being drawn. */
+    private fun dropDetails() {
+        detailGen++
+        details.clear()
     }
 
     /** The visible part of each page at the resolution of the screen, once the pages stop moving. */
@@ -377,6 +420,7 @@ class PdfView(context: Context) : View(context) {
         val gen = ++detailGen
         val s = scale
         for (i in visibleRange()) {
+            if (!needsDetail(i)) { details.remove(i); continue }
             val r = RectF(pageScreen(i, rect))
             val v = RectF(max(0f, r.left), max(0f, r.top), min(width.toFloat(), r.right), min(height.toFloat(), r.bottom))
             if (v.width() < 1f || v.height() < 1f) continue
@@ -701,6 +745,8 @@ class PdfView(context: Context) : View(context) {
         removeCallbacks(edgeTask)
         magnifier?.dismiss()
         publishSelection()
+        // the pages may have scrolled under the finger
+        sharpen()
     }
 
     private fun showMagnifier(x: Float, y: Float) {
