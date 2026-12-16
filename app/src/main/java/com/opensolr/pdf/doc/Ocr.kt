@@ -34,18 +34,23 @@ object Ocr {
 
     /**
      * A photo of paper reads badly as it is: dark, lit unevenly. The page goes grey, its lighting is evened out
-     * against a blurred copy of itself with the text taken out, and the contrast is stretched.
+     * against a blurred copy of itself with the text taken out, and the contrast is stretched. The pixels pass a row at
+     * a time, and one byte is kept of each: a long receipt held whole does not fit in the app's memory. [src] is let go.
      */
     private fun prepare(src: Bitmap): Bitmap {
         val w = src.width
         val h = src.height
-        val px = IntArray(w * h)
-        src.getPixels(px, 0, w, 0, 0, w, h)
-        val gray = IntArray(w * h)
-        for (i in px.indices) {
-            val c = px[i]
-            gray[i] = (((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+        val row = IntArray(w)
+        val gray = ByteArray(w * h)
+        for (y in 0 until h) {
+            src.getPixels(row, 0, w, 0, y, w, 1)
+            val at = y * w
+            for (x in 0 until w) {
+                val c = row[x]
+                gray[at + x] = ((((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000).toByte()
+            }
         }
+        src.recycle()
         // the paper's light: the page shrunk 24 times, the text taken out with a max filter, then blown up smooth
         val sw = (w / 24).coerceAtLeast(1)
         val sh = (h / 24).coerceAtLeast(1)
@@ -58,7 +63,7 @@ object Ocr {
             val x0 = x * w / sw
             val x1 = ((x + 1) * w / sw).coerceAtMost(w)
             var yy = y0
-            while (yy < y1) { var xx = x0; while (xx < x1) { sum += gray[yy * w + xx]; n++; xx += 2 }; yy += 2 }
+            while (yy < y1) { var xx = x0; while (xx < x1) { sum += gray[yy * w + xx].toInt() and 0xFF; n++; xx += 2 }; yy += 2 }
             small[y * sw + x] = if (n > 0) sum / n else 255
         }
         repeat(2) {
@@ -77,29 +82,34 @@ object Ocr {
         val bgSmall = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
         bgSmall.setPixels(IntArray(sw * sh) { (0xFF shl 24) or (small[it] * 0x010101) }, 0, sw, 0, 0, sw, sh)
         val bg = Bitmap.createScaledBitmap(bgSmall, w, h, true)
-        val bgPx = IntArray(w * h)
-        bg.getPixels(bgPx, 0, w, 0, 0, w, h)
+        val hist = IntArray(256)
+        for (y in 0 until h) {
+            bg.getPixels(row, 0, w, 0, y, w, 1)
+            val at = y * w
+            for (x in 0 until w) {
+                val b = (row[x] and 0xFF).coerceAtLeast(1)
+                val v = ((gray[at + x].toInt() and 0xFF) * 255 / b).coerceIn(0, 255)
+                gray[at + x] = v.toByte()
+                hist[v]++
+            }
+        }
         bgSmall.recycle()
         bg.recycle()
-        val hist = IntArray(256)
-        for (i in gray.indices) {
-            val b = (bgPx[i] and 0xFF).coerceAtLeast(1)
-            val v = (gray[i] * 255 / b).coerceIn(0, 255)
-            gray[i] = v
-            hist[v]++
-        }
         // the darkest 1% becomes black, the paper white
         var lo = 0
         var acc = 0
         val cut = gray.size / 100
         while (lo < 254 && acc + hist[lo] < cut) { acc += hist[lo]; lo++ }
         val range = (255 - lo).coerceAtLeast(1)
-        for (i in gray.indices) {
-            val v = ((gray[i] - lo) * 255 / range).coerceIn(0, 255)
-            px[i] = (0xFF shl 24) or (v * 0x010101)
-        }
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        out.setPixels(px, 0, w, 0, 0, w, h)
+        for (y in 0 until h) {
+            val at = y * w
+            for (x in 0 until w) {
+                val v = (((gray[at + x].toInt() and 0xFF) - lo) * 255 / range).coerceIn(0, 255)
+                row[x] = (0xFF shl 24) or (v * 0x010101)
+            }
+            out.setPixels(row, 0, w, 0, y, w, 1)
+        }
         return out
     }
 
@@ -119,7 +129,6 @@ object Ocr {
                 api = it
             }
             val image = prepare(page)
-            page.recycle()
             // the page laid out on its own, and the page read as one block: whichever finds more text wins
             val auto = read(tess, image, TessBaseAPI.PageSegMode.PSM_AUTO)
             val block = read(tess, image, TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK)
