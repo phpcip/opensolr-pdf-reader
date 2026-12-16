@@ -201,10 +201,14 @@ class MainActivity : ComponentActivity() {
         val title = name.ifBlank { "document.pdf" }
         val manager = getSystemService(PRINT_SERVICE) as? PrintManager ?: return
         manager.print(title, object : PrintDocumentAdapter() {
+            private var laidOut = false
+
             override fun onLayout(old: PrintAttributes?, new: PrintAttributes?, signal: CancellationSignal?, callback: LayoutResultCallback, extras: Bundle?) {
                 if (signal?.isCanceled == true) { callback.onLayoutCancelled(); return }
                 val info = PrintDocumentInfo.Builder(title).setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).setPageCount(pages).build()
-                callback.onLayoutFinished(info, old != new)
+                // the file is the same whatever the paper: said once, it is not sent again for each option changed
+                callback.onLayoutFinished(info, !laidOut)
+                laidOut = true
             }
 
             override fun onWrite(ranges: Array<out PageRange>?, destination: ParcelFileDescriptor, signal: CancellationSignal?, callback: WriteResultCallback) {
