@@ -95,6 +95,24 @@ class PdfDoc private constructor(
         const val MEASURED_AT_ONCE = 512
     }
 
+    /** The page last drawn in parts, only touched on [thread]: open, with the pictures it decoded, until another one is asked for. */
+    private var page: PdfPage? = null
+
+    private inline fun <T> onPage(index: Int, keep: Boolean, block: (PdfPage) -> T): T {
+        val open = page
+        if (open != null && open.pageIndex == index) return block(open)
+        closePage()
+        val fresh = doc.openPage(index)
+        if (!keep) return fresh.use(block)
+        page = fresh
+        return block(fresh)
+    }
+
+    private fun closePage() {
+        page?.close()
+        page = null
+    }
+
     /** Reads the size of the next chunk of pages; returns their ratios, starting at [measured], or null when all are known. */
     suspend fun measure(): Pair<Int, FloatArray>? = withContext(thread) {
         if (isClosed || measured >= ratios.size) return@withContext null
@@ -114,14 +132,15 @@ class PdfDoc private constructor(
         if (isClosed || !wanted()) return@withContext null
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.WHITE)
-        doc.openPage(index).use { it.renderPageBitmap(bitmap, startX, startY, drawW, drawH, true, false, Color.WHITE, Color.WHITE) }
+        // a page drawn in parts is drawn again at each stop
+        onPage(index, keep = width < drawW || height < drawH) { it.renderPageBitmap(bitmap, startX, startY, drawW, drawH, true, false, Color.WHITE, Color.WHITE) }
         bitmap
     }
 
     /** The characters of page [index] from its own text layer; empty for a page that is a picture. */
     suspend fun glyphs(index: Int): List<Glyph> = withContext(thread) {
         if (isClosed) return@withContext emptyList()
-        doc.openPage(index).use { page ->
+        onPage(index, keep = false) { page ->
             val w = page.getPageWidthPoint().toFloat().coerceAtLeast(1f)
             val h = page.getPageHeightPoint().toFloat().coerceAtLeast(1f)
             page.openTextPage().use { text ->
@@ -160,6 +179,10 @@ class PdfDoc private constructor(
         if (isClosed) return
         isClosed = true
         thread.executor.execute {
+            try {
+                closePage()
+            } catch (_: Exception) {
+            }
             try {
                 doc.close()
             } catch (_: Exception) {
