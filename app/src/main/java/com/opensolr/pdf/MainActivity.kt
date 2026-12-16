@@ -12,6 +12,8 @@ import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import android.provider.OpenableColumns
+import android.system.Os
+import android.system.OsConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -28,11 +30,20 @@ import com.opensolr.pdf.ui.PdfView
 import com.opensolr.pdf.update.Updates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 
 class MainActivity : ComponentActivity() {
+
+    private companion object {
+        /** What the copy in the folder for sharing was made from: one folder for all the documents open. */
+        var copied: String? = null
+        val copying = Mutex()
+    }
 
     /** The document on screen, or null for the start screen. */
     var doc by mutableStateOf<PdfDoc?>(null)
@@ -147,13 +158,39 @@ class MainActivity : ComponentActivity() {
     /** A copy of the PDF in the app's cache, under its own name, which any app it is shared to can read. */
     suspend fun shareUri(): Uri? = withContext(Dispatchers.IO) {
         val source = uri ?: return@withContext null
+        val title = name.ifBlank { "document.pdf" }
         try {
-            val dir = File(cacheDir, "share").apply { deleteRecursively(); mkdirs() }
-            val out = File(dir, name.ifBlank { "document.pdf" })
-            contentResolver.openInputStream(source)?.use { input -> out.outputStream().use { input.copyTo(it) } } ?: return@withContext null
-            FileProvider.getUriForFile(this@MainActivity, "$packageName.share", out)
+            copying.withLock {
+                val dir = File(cacheDir, "share")
+                val out = File(dir, title)
+                contentResolver.openFileDescriptor(source, "r")?.use { fd ->
+                    val stat = Os.fstat(fd.fileDescriptor)
+                    // the same file as last time, untouched since: its copy is still there. One that does not say when it changed is copied again
+                    val regular = OsConstants.S_ISREG(stat.st_mode)
+                    val now = if (regular && stat.st_mtime > 0) "$source $title ${stat.st_size} ${stat.st_mtime} ${stat.st_ctime}" else null
+                    if (now == null || now != copied || out.length() != stat.st_size) {
+                        copied = null
+                        dir.deleteRecursively()
+                        dir.mkdirs()
+                        if (regular) copy(fd, out) else FileInputStream(fd.fileDescriptor).use { input -> out.outputStream().use { input.copyTo(it) } }
+                        if (out.length() == stat.st_size) copied = now
+                    }
+                } ?: return@withContext null
+                FileProvider.getUriForFile(this@MainActivity, "$packageName.share", out)
+            }
         } catch (e: Exception) {
             null
+        }
+    }
+
+    private fun copy(from: ParcelFileDescriptor, to: File) = FileInputStream(from.fileDescriptor).channel.use { input ->
+        FileOutputStream(to).channel.use { output ->
+            var at = 0L
+            while (true) {
+                val n = input.transferTo(at, 64L * 1024 * 1024, output)
+                if (n <= 0) break
+                at += n
+            }
         }
     }
 
