@@ -402,7 +402,7 @@ class PdfView(context: Context) : View(context) {
         pending += i
         scope.launch {
             try {
-                val bmp = d.render(i, w, h, 0, 0, w, h, wanted)
+                val bmp = d.render(i, w, h, 0, 0, w, h, wanted = wanted)
                 // a page whose real size came in while it was drawn is drawn again at that size
                 if (bmp != null && doc === d && i < heights.size && pictureWidth(i) == w && pictureHeight(i) == h) base.put(i, bmp)
                 // also when it was not drawn: if it is back on screen by now, the next drawing asks for it again
@@ -644,7 +644,7 @@ class PdfView(context: Context) : View(context) {
                 list = try {
                     val w = (docW * 2f).coerceIn(1600f, 2480f).toInt()
                     val h = (w * d.ratios[page]).toInt().coerceAtMost(w * 4)
-                    Ocr.glyphs(context) { if (withContext(Dispatchers.Main) { textWanted(page) }) d.render(page, w, h, 0, 0, w, h) else null }
+                    Ocr.glyphs(context) { if (withContext(Dispatchers.Main) { textWanted(page) }) d.render(page, w, h, 0, 0, w, h, shown = false) else null }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {

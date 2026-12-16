@@ -175,15 +175,17 @@ class PdfDoc private constructor(
     /**
      * Draws page [index] into a new [width] x [height] picture: the whole page is [drawW] x [drawH] pixels and the picture
      * shows the part of it that starts at ([startX], [startY]) (zero or negative), so a zoomed page is drawn only where it
-     * is on screen. Null when its turn came and it was no longer [wanted].
+     * is on screen. Null when its turn came and it was no longer [wanted]. One to be [shown] goes to the graphics chip from
+     * here, not inside the frame that first shows it.
      */
-    suspend fun render(index: Int, width: Int, height: Int, startX: Int, startY: Int, drawW: Int, drawH: Int, wanted: () -> Boolean = { true }): Bitmap? = withContext(thread) {
+    suspend fun render(index: Int, width: Int, height: Int, startX: Int, startY: Int, drawW: Int, drawH: Int, shown: Boolean = true, wanted: () -> Boolean = { true }): Bitmap? = withContext(thread) {
         // a render queued behind others may no longer be wanted by the time its turn comes: nothing is made for it
         if (isClosed || !wanted()) return@withContext null
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.WHITE)
         // a page drawn in parts is drawn again at each stop
         onPage(index, keep = width < drawW || height < drawH) { it.renderPageBitmap(bitmap, startX, startY, drawW, drawH, true, false, Color.WHITE, Color.WHITE) }
+        if (shown) bitmap.prepareToDraw()
         bitmap
     }
 
