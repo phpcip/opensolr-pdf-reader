@@ -2,23 +2,33 @@
 
 A very simple PDF reader for Android. It opens a PDF and gets out of the way.
 
-- The pages fill the screen, one under the other; on a tablet on its side they stand in the middle, at a width made for reading. Nothing on the edges; a tap shows the way back to the app the PDF came from, the page number, Print and Share, another tap hides them.
-- Pinch or double tap to zoom, drag and fling to move. A zoomed page is drawn again at screen resolution.
-- Long press a word to select it, keep the finger down or drag the two handles to select more, across pages, then Copy. Whole page selects every word on the page. A page that is a picture has its text read on the phone when a selection starts on it or is dragged over it, and only that page (Tesseract, English and Romanian).
-- Share: Add to Dropbox first when the Dropbox app is on the phone, then the two apps you share PDFs to most, then the system share sheet. Print hands the PDF itself to the print screen of Android.
-- Set it as the default PDF viewer: open any PDF, pick Opensolr PDF Reader and tap Always.
+[Google Play](https://play.google.com/store/apps/details?id=com.opensolr.pdf) ·
+[Download the APK](https://github.com/phpcip/opensolr-pdf-reader/releases/latest/download/opensolr-pdf-reader.apk) ·
+[Documentation](https://opensolr.com/opensolr-pdf-reader-docs)
 
-## Network
+## What it does
 
-The Google Play build has no network permission at all. The GitHub build uses the network for one thing only: checking the latest GitHub release once a day and installing it when you tap Update. Your PDFs never leave the phone unless you share them.
+- The pages fill the screen, one under the other. A tap shows the way back to the app the PDF came from, the page number, Print and Share; another tap hides them.
+- Pinch or double tap to zoom, drag and fling to move.
+- Long press a word to select it, keep the finger down or drag the two handles to select more, across pages, then Copy. **Whole page** selects every word on the page. On a scanned page the text is read on the phone, in English and Romanian.
+- Share: Add to Dropbox first when the Dropbox app is on the phone, then the two apps you share PDFs to most, then all the others.
+- Set it as the default PDF viewer: open any PDF, pick Opensolr PDF Reader and tap **Always**.
 
-## Build
+## Install
+
+Android 8.0 or newer. The app is free and needs no account. Install it from [Google Play](https://play.google.com/store/apps/details?id=com.opensolr.pdf), or download [opensolr-pdf-reader.apk](https://github.com/phpcip/opensolr-pdf-reader/releases/latest/download/opensolr-pdf-reader.apk) on your phone and allow the install when Android asks.
+
+## Your data
+
+Your PDFs never leave the phone unless you share them. The Google Play build has no network permission at all. The GitHub build uses the network for one thing only: checking the latest GitHub release once a day and installing it when you tap Update.
+
+## Build from source
 
 ```
 ./gradlew assembleGithubRelease bundlePlayRelease
 ```
 
-A `signing.properties` next to `build.gradle.kts` signs the release build (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). It is never committed.
+JDK 17 or newer and the Android SDK platform 36 are needed. A `signing.properties` next to `build.gradle.kts` signs the release build (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Never commit it.
 
 ## Third-party
 
