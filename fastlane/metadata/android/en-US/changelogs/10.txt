@@ -1,0 +1,3 @@
+A PDF protected with a password now asks for it and opens like any other: read, zoom, select and copy text, print.
+
+The password is never saved. A protected PDF you share stays protected.
