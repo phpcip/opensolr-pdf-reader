@@ -11,6 +11,7 @@ A very simple PDF reader for Android. It opens a PDF and gets out of the way.
 - The pages fill the screen, one under the other. A tap shows the way back to the app the PDF came from, the page number, Print and Share; another tap hides them.
 - Pinch or double tap to zoom, drag and fling to move.
 - Long press a word to select it, keep the finger down or drag the two handles to select more, across pages, then Copy. **Whole page** selects every word on the page. On a scanned page the text is read on the phone, in English and Romanian.
+- A PDF protected with a password asks for it and opens. The password is never saved. Share sends the file still protected; Print, and Save as PDF on Android's print screen, give the pages without the password.
 - Share: Add to Dropbox first when the Dropbox app is on the phone, then the two apps you share PDFs to most, then all the others.
 - Set it as the default PDF viewer: open any PDF, pick Opensolr PDF Reader and tap **Always**.
 
