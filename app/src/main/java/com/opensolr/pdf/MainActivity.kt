@@ -28,7 +28,9 @@ import com.opensolr.pdf.doc.PdfDoc
 import com.opensolr.pdf.ui.App
 import com.opensolr.pdf.ui.PdfView
 import com.opensolr.pdf.update.Updates
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -51,6 +53,14 @@ class MainActivity : ComponentActivity() {
     var name by mutableStateOf("")
         private set
     var error by mutableStateOf<Int?>(null)
+    /** The document waiting for its password, or null. */
+    var locked by mutableStateOf<Uri?>(null)
+        private set
+    var wrongPassword by mutableStateOf(false)
+    var unlocking by mutableStateOf(false)
+        private set
+    private var opening: Job? = null
+
     var update by mutableStateOf<Updates.Update?>(null)
     var updateProgress by mutableStateOf<Int?>(null)
     var updateMessage by mutableStateOf<Int?>(null)
@@ -110,7 +120,7 @@ class MainActivity : ComponentActivity() {
 
     /** Back from a PDF: to the app it came from, or to the start screen when it was picked here. */
     fun back() {
-        if (fromAnotherApp) finish() else closeDoc()
+        if (fromAnotherApp) finish() else { opening?.cancel(); closeDoc() }
     }
 
     fun pickFile() {
@@ -119,18 +129,35 @@ class MainActivity : ComponentActivity() {
         Outside.pick(this, pick, arrayOf("application/pdf"))
     }
 
-    private fun open(target: Uri) {
+    fun unlock(password: String) {
+        val target = locked ?: return
+        if (unlocking || password.isEmpty()) return
+        open(target, password)
+    }
+
+    private fun open(target: Uri, password: String? = null) {
         error = null
-        lifecycleScope.launch {
+        wrongPassword = false
+        unlocking = password != null
+        opening?.cancel()
+        opening = lifecycleScope.launch {
             try {
-                val opened = PdfDoc.open(this@MainActivity, target)
+                val opened = PdfDoc.open(this@MainActivity, target, password)
                 doc?.close()
                 uri = target
                 name = displayName(target)
                 doc = opened
+                locked = null
+                unlocking = false
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: PdfDoc.PasswordProtected) {
-                error = R.string.err_password
+                closeDoc()
+                name = displayName(target)
+                locked = target
+                wrongPassword = password != null
             } catch (e: Exception) {
+                closeDoc()
                 error = R.string.err_open
             }
         }
@@ -140,6 +167,9 @@ class MainActivity : ComponentActivity() {
         doc?.close()
         doc = null
         uri = null
+        locked = null
+        wrongPassword = false
+        unlocking = false
     }
 
     private fun displayName(target: Uri): String {
@@ -198,7 +228,8 @@ class MainActivity : ComponentActivity() {
     /** The system's print screen for the PDF as it is: the file itself goes to the printer, page for page. */
     fun print() {
         val source = uri ?: return
-        val pages = doc?.pageCount ?: return
+        val printed = doc ?: return
+        val pages = printed.pageCount
         val title = name.ifBlank { "document.pdf" }
         val manager = getSystemService(PRINT_SERVICE) as? PrintManager ?: return
         manager.print(title, object : PrintDocumentAdapter() {
@@ -216,7 +247,8 @@ class MainActivity : ComponentActivity() {
                 lifecycleScope.launch {
                     val written = withContext(Dispatchers.IO) {
                         try {
-                            contentResolver.openInputStream(source)?.use { input ->
+                            if (printed.isProtected) FileOutputStream(destination.fileDescriptor).use { out -> printed.writeUnlocked(out) { signal?.isCanceled == true } }
+                            else contentResolver.openInputStream(source)?.use { input ->
                                 FileOutputStream(destination.fileDescriptor).use { out ->
                                     val buffer = ByteArray(64 * 1024)
                                     while (signal?.isCanceled != true) {

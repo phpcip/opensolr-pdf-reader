@@ -11,6 +11,7 @@ import android.os.SystemClock
 import io.legere.pdfiumandroid.PdfDocument
 import io.legere.pdfiumandroid.PdfPage
 import io.legere.pdfiumandroid.PdfPasswordException
+import io.legere.pdfiumandroid.PdfWriteCallback
 import io.legere.pdfiumandroid.PdfiumCore
 import io.legere.pdfiumandroid.util.AlreadyClosedBehavior
 import io.legere.pdfiumandroid.util.Config
@@ -19,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.Closeable
+import java.io.OutputStream
 import java.util.concurrent.Executors
 import kotlin.math.max
 
@@ -39,7 +41,11 @@ class PdfDoc private constructor(
     var measured: Int,
     /** Opening the file again costs next to nothing; a damaged one is read whole each time, and one from afar waits. */
     private val quick: Boolean,
+    /** What the document was unlocked with, or null for one that asks for nothing. Kept in memory only, for [reopen]. */
+    private val password: String?,
 ) : Closeable {
+
+    val isProtected: Boolean get() = password != null
 
     val pageCount: Int get() = ratios.size
 
@@ -55,10 +61,11 @@ class PdfDoc private constructor(
 
         private var core: PdfiumCore? = null
 
-        suspend fun open(context: Context, uri: Uri): PdfDoc {
+        /** Throws [PasswordProtected] when the document wants a password and [password] is missing or is not the right one. */
+        suspend fun open(context: Context, uri: Uri, password: String? = null): PdfDoc {
             var opened: PdfDoc? = null
             try {
-                return withContext(thread) { read(context, uri).also { opened = it } }
+                return withContext(thread) { read(context, uri, password).also { opened = it } }
             } catch (e: CancellationException) {
                 // the screen that asked for it is gone: nobody else would close it
                 opened?.close()
@@ -66,12 +73,12 @@ class PdfDoc private constructor(
             }
         }
 
-        private fun read(context: Context, uri: Uri): PdfDoc {
+        private fun read(context: Context, uri: Uri, password: String?): PdfDoc {
             val pdfium = core ?: PdfiumCore(context.applicationContext, Config(DefaultLogger(), AlreadyClosedBehavior.IGNORE)).also { core = it }
             val fd = context.contentResolver.openFileDescriptor(uri, "r") ?: throw IllegalStateException("no file")
             val started = SystemClock.elapsedRealtime()
             val doc = try {
-                openOn(pdfium, fd)
+                openOn(pdfium, fd, password)
             } catch (e: PdfPasswordException) {
                 fd.close()
                 throw PasswordProtected()
@@ -86,14 +93,14 @@ class PdfDoc private constructor(
             val ratios = FloatArray(n)
             for (i in 0 until first) ratios[i] = ratioOf(doc, i)
             if (first > 0) for (i in first until n) ratios[i] = ratios[first - 1]
-            return PdfDoc(doc, fd, ratios, first, quick)
+            return PdfDoc(doc, fd, ratios, first, quick, password)
         }
 
         /** The library closes the descriptor it is given together with the document, so it gets one of its own. */
-        private fun openOn(pdfium: PdfiumCore, fd: ParcelFileDescriptor): PdfDocument {
+        private fun openOn(pdfium: PdfiumCore, fd: ParcelFileDescriptor, password: String?): PdfDocument {
             val own = fd.dup()
             return try {
-                pdfium.newDocument(own)
+                pdfium.newDocument(own, password)
             } catch (e: Exception) {
                 own.close()
                 throw e
@@ -151,7 +158,7 @@ class PdfDoc private constructor(
         held = 0
         if (!quick) return
         val fresh = try {
-            openOn(core ?: return, fd)
+            openOn(core ?: return, fd, password)
         } catch (_: Exception) {
             return
         }
@@ -226,6 +233,26 @@ class PdfDoc private constructor(
                 out
             }
         }
+    }
+
+    /** Writes the document without its password into [out], for the printer, which has no way to ask for one. */
+    suspend fun writeUnlocked(out: OutputStream, cancelled: () -> Boolean): Boolean = withContext(thread) {
+        if (isClosed) return@withContext false
+        var failed = false
+        val saved = doc.saveAsCopy(object : PdfWriteCallback {
+            override fun WriteBlock(data: ByteArray?): Int {
+                if (failed || data == null || cancelled()) { failed = true; return 0 }
+                // called from native code: nothing may be thrown through it
+                try {
+                    out.write(data)
+                } catch (_: Exception) {
+                    failed = true
+                    return 0
+                }
+                return data.size
+            }
+        }, PdfDocument.FPDF_REMOVE_SECURITY)
+        saved && !failed
     }
 
     /** Out of sight: what is open and what was read is let go; the next page drawn reads what it needs. */

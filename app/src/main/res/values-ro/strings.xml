@@ -3,6 +3,10 @@
     <string name="open_pdf">Deschide un PDF</string>
     <string name="err_open">PDF-ul ăsta nu se poate deschide.</string>
     <string name="err_password">PDF-ul ăsta e protejat cu parolă.</string>
+    <string name="password">Parola</string>
+    <string name="unlock">Deblochează</string>
+    <string name="opening">Se deschide…</string>
+    <string name="wrong_password">Parolă greșită. Încearcă din nou.</string>
     <string name="share">Trimite</string>
     <string name="print">Printează</string>
     <string name="copy">Copiază</string>

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
@@ -33,6 +34,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicSecureTextField
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -43,9 +49,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -94,7 +102,11 @@ private val Paper = Color(0xFFFFFFFF)
 @Composable
 fun App(activity: MainActivity) {
     val doc = activity.doc
-    if (doc == null) Home(activity) else Viewer(activity, doc)
+    when {
+        activity.locked != null -> Unlock(activity)
+        doc != null -> Viewer(activity, doc)
+        else -> Home(activity)
+    }
 }
 
 // ---------------- start screen ----------------
@@ -146,6 +158,73 @@ private fun UpdateRow(activity: MainActivity) {
         Spacer(Modifier.height(10.dp))
         if (u != null) AccentButton(stringResource(R.string.update_install)) { activity.installUpdate() }
         else GhostButton(stringResource(if (activity.checking) R.string.checking else R.string.check_updates)) { activity.checkForUpdate(true) }
+    }
+}
+
+// ---------------- the password ----------------
+
+@Composable
+private fun Unlock(activity: MainActivity) {
+    val view = LocalView.current
+    LaunchedEffect(Unit) { bars(view, true) }
+    BackHandler { activity.back() }
+    val top = max(WindowInsets.statusBars.asPaddingValues().calculateTopPadding(), 24.dp)
+    val bottom = max(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(), 28.dp)
+    val password = remember(activity.locked) { TextFieldState() }
+    val focus = remember { FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    fun go() {
+        if (password.text.isNotEmpty()) activity.unlock(password.text.toString())
+    }
+    LaunchedEffect(activity.locked) { focus.requestFocus() }
+    // a wrong one is emptied for the next try, and the message stays until something is typed
+    LaunchedEffect(activity.wrongPassword) { if (activity.wrongPassword) password.clearText() }
+    LaunchedEffect(password) { snapshotFlow { password.text.isNotEmpty() }.collect { if (it) activity.wrongPassword = false } }
+    DisposableEffect(Unit) { onDispose { keyboard?.hide() } }
+
+    Box(Modifier.fillMaxSize().background(Paper)) {
+        // at the top, where the keyboard never reaches it
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 640.dp).fillMaxWidth()
+                .padding(start = 24.dp, end = 24.dp, top = top + 72.dp, bottom = bottom),
+        ) {
+            Text(activity.name, fontFamily = Fonts.grotesk, fontWeight = FontWeight.Bold, fontSize = 22.sp, color = Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(8.dp))
+            Text(stringResource(R.string.err_password), fontFamily = Fonts.grotesk, fontWeight = FontWeight.Medium, fontSize = 16.sp, color = Muted)
+            Spacer(Modifier.height(20.dp))
+            val label = stringResource(R.string.password)
+            BasicSecureTextField(
+                state = password,
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = label }.onPreviewKeyEvent { e ->
+                    if (e.key == Key.Enter || e.key == Key.NumPadEnter) { if (e.type == KeyEventType.KeyUp) go(); true } else false
+                },
+                textStyle = androidx.compose.ui.text.TextStyle(fontFamily = Fonts.grotesk, fontWeight = FontWeight.Medium, fontSize = 18.sp, color = Ink),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(Accent),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Go,
+                ),
+                onKeyboardAction = { go() },
+                decorator = { field ->
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = 50.dp).background(Paper, RoundedCornerShape(2.dp))
+                            .border(1.dp, if (activity.wrongPassword) Accent else Muted, RoundedCornerShape(2.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (password.text.isEmpty()) Text(label, fontFamily = Fonts.grotesk, fontWeight = FontWeight.Medium, fontSize = 18.sp, color = Muted)
+                        field()
+                    }
+                },
+            )
+            if (activity.wrongPassword) {
+                Spacer(Modifier.height(10.dp))
+                Text(stringResource(R.string.wrong_password), fontFamily = Fonts.grotesk, fontWeight = FontWeight.Medium, fontSize = 15.sp, color = Accent)
+            }
+            Spacer(Modifier.height(16.dp))
+            AccentButton(stringResource(if (activity.unlocking) R.string.opening else R.string.unlock)) { go() }
+        }
+        Box(Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = top + 6.dp)) { BackButton(activity) }
     }
 }
 
@@ -259,19 +338,7 @@ private fun Viewer(activity: MainActivity, doc: PdfDoc) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    Modifier.background(Band, RoundedCornerShape(2.dp)).border(1.dp, Line, RoundedCornerShape(2.dp))
-                        .clickable { Haptics.tap(view); activity.back() }
-                        .padding(start = 6.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Image(painterResource(R.drawable.ic_back), contentDescription = null, modifier = Modifier.size(22.dp))
-                    Text(
-                        activity.caller ?: stringResource(R.string.back),
-                        fontFamily = Fonts.grotesk, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Accent,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp),
-                    )
-                }
+                BackButton(activity)
                 if (activity.name.isNotEmpty()) Text(
                     activity.name, fontFamily = Fonts.grotesk, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ink,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -323,6 +390,25 @@ private fun bars(view: View, show: Boolean) {
 }
 
 // ---------------- controls ----------------
+
+/** Back, with the name of the app the PDF came from. */
+@Composable
+private fun BackButton(activity: MainActivity) {
+    val view = LocalView.current
+    Row(
+        Modifier.background(Band, RoundedCornerShape(2.dp)).border(1.dp, Line, RoundedCornerShape(2.dp))
+            .clickable { Haptics.tap(view); activity.back() }
+            .padding(start = 6.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Image(painterResource(R.drawable.ic_back), contentDescription = null, modifier = Modifier.size(22.dp))
+        Text(
+            activity.caller ?: stringResource(R.string.back),
+            fontFamily = Fonts.grotesk, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Accent,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp),
+        )
+    }
+}
 
 @Composable
 private fun AccentButton(label: String, compact: Boolean = false, onClick: () -> Unit) {

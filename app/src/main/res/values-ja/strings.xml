@@ -3,6 +3,10 @@
     <string name="open_pdf">PDF を開く</string>
     <string name="err_open">この PDF は開けません。</string>
     <string name="err_password">この PDF はパスワードで保護されています。</string>
+    <string name="password">パスワード</string>
+    <string name="unlock">ロックを解除</string>
+    <string name="opening">開いています…</string>
+    <string name="wrong_password">パスワードが違います。もう一度お試しください。</string>
     <string name="share">共有</string>
     <string name="print">印刷</string>
     <string name="copy">コピー</string>

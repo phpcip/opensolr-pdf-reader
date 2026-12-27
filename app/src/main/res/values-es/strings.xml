@@ -3,6 +3,10 @@
     <string name="open_pdf">Abrir un PDF</string>
     <string name="err_open">Este PDF no se puede abrir.</string>
     <string name="err_password">Este PDF está protegido con contraseña.</string>
+    <string name="password">Contraseña</string>
+    <string name="unlock">Desbloquear</string>
+    <string name="opening">Abriendo…</string>
+    <string name="wrong_password">Contraseña incorrecta. Inténtalo de nuevo.</string>
     <string name="share">Compartir</string>
     <string name="print">Imprimir</string>
     <string name="copy">Copiar</string>
